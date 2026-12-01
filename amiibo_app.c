@@ -89,7 +89,9 @@ typedef enum {
 #define AMIIBO_KEY_PATH AMIIBO_EXT_DATA_DIR "/key_retail.bin"
 /* Read-only: Flipper NFC app "Saved" folder (OFW / Momentum / similar). */
 #define AMIIBO_NFC_PATH "/ext/nfc"
-#define AMIIBO_NFC_ENTRY "NFC saved"
+/* Skip at most this many single-child wrapper dirs under /ext/nfc
+ * (e.g. /ext/nfc → Amiibo db) when picking the Database start folder. */
+#define NFC_WRAPPER_MAX_SKIP 4
 
 /* Carousel slots match gfx/carousel "Grid NN" numbers (0-based index = NN-1):
  * 01 Database, 02 Favorites, 03 Scan, 04 Blast, 05 Playlist, 06 Settings,
@@ -205,17 +207,20 @@ typedef struct {
     FuriString* files[FILE_MAX];
     uint8_t file_count;
     FuriString* db_path;
+    /* Database Back-to-menu folder: apps_data/db, or the flattened NFC
+     * library root when apps_data/db has no dumps. */
+    FuriString* db_home;
+    /* /ext/nfc after skipping empty/single-child wrappers; empty if none. */
+    FuriString* nfc_lib_root;
     FuriString** db_names;
     uint8_t* db_is_dir;
+    /* 1 when this root row is sourced from nfc_lib_root (merged listing). */
+    uint8_t* db_from_nfc;
     uint16_t db_count;
     uint16_t db_capacity;
     uint32_t db_index;
     uint32_t db_stack[8];
     uint8_t db_depth;
-    /* Index of the virtual Database-root entry that opens AMIIBO_NFC_PATH,
-     * or UINT16_MAX when that entry is not listed. */
-    uint16_t db_nfc_entry;
-    bool db_reselect_nfc;
     bool cleanup_holding;
     uint32_t cleanup_hold_start;
     uint32_t splash_started;
@@ -335,11 +340,12 @@ static const char HELP[] =
     "files in:\n"
     "apps_data/flipper_amiibo/db\n"
     "\n"
-    "NFC saved opens the\n"
-    "Flipper NFC folder,\n"
-    "including nested\n"
-    "folders. Those files\n"
-    "are read-only here.\n"
+    "Amiibos in the Flipper\n"
+    "NFC folder show on the\n"
+    "same first screen\n"
+    "(nested folders too).\n"
+    "Those files are\n"
+    "read-only here.\n"
     "\n"
     "Folders are listed\n"
     "first, then files,\n"
@@ -1517,6 +1523,56 @@ static unsigned count_tags_in(App* app, const char* folder) {
     return count_tags_walk(app, folder, &walked);
 }
 
+/* True on the first Amiibo dump; used to skip empty/keys-only wrappers. */
+static bool folder_has_tags_walk(App* app, const char* folder, uint16_t* walked) {
+    bool found = false;
+    FuriString** subs = NULL;
+    uint16_t sub_count = 0;
+    uint16_t sub_cap = 0;
+    File* dir = storage_file_alloc(app->storage);
+    if(storage_dir_open(dir, folder)) {
+        FileInfo info;
+        char name[128];
+        while(*walked < COUNT_WALK_MAX_ENTRIES &&
+              storage_dir_read(dir, &info, name, (uint16_t)sizeof(name))) {
+            (*walked)++;
+            db_busy_pulse(app);
+            if(name[0] == '\0' || name[0] == '.') continue;
+            if(info.flags & FSF_DIRECTORY) {
+                if(found) continue;
+                if(sub_count == sub_cap) {
+                    uint16_t next = sub_cap == 0 ? 8 : (uint16_t)(sub_cap * 2);
+                    FuriString** grown = realloc(subs, (size_t)next * sizeof(FuriString*));
+                    if(!grown) continue;
+                    subs = grown;
+                    sub_cap = next;
+                }
+                subs[sub_count++] = furi_string_alloc_printf("%s/%s", folder, name);
+            } else if(!found && (ends_with_i(name, ".bin") || ends_with_i(name, ".nfc"))) {
+                FuriString* path = furi_string_alloc_printf("%s/%s", folder, name);
+                if(dump_ok(app->storage, furi_string_get_cstr(path), name, &info)) found = true;
+                furi_string_free(path);
+                if(found) break;
+            }
+        }
+        storage_dir_close(dir);
+    }
+    storage_file_free(dir);
+    for(uint16_t i = 0; i < sub_count; i++) {
+        if(!found && *walked < COUNT_WALK_MAX_ENTRIES) {
+            found = folder_has_tags_walk(app, furi_string_get_cstr(subs[i]), walked);
+        }
+        furi_string_free(subs[i]);
+    }
+    free(subs);
+    return found;
+}
+
+static bool folder_has_tags(App* app, const char* folder) {
+    uint16_t walked = 0;
+    return folder_has_tags_walk(app, folder, &walked);
+}
+
 static void show_scan(App* app) {
     list_reset(app);
     list_header(app, "Scan Amiibos", 0, false);
@@ -1792,7 +1848,7 @@ static bool write_dump_at(App* app, const char* path) {
     /* Hard invariant: never alter the user's Flipper NFC library (or any
      * path outside the app data tree). Favorites / scans / db copies only. */
     if(!path_is_app_writable(path)) {
-        app_alert(app, "Read-only", "NFC saved files\nare not changed.\nUse Fav to copy.");
+        app_alert(app, "Read-only", "NFC folder files\nare not changed.\nUse Fav to copy.");
         return false;
     }
     pages_from_tag(app);
@@ -2711,7 +2767,7 @@ static void delete_current(App* app) {
     bool saved = app->origin == OriginSaved;
     const char* path = furi_string_get_cstr(app->path);
     if(!path_is_app_writable(path)) {
-        app_alert(app, "Read-only", "NFC saved files\nare not deleted\nhere.");
+        app_alert(app, "Read-only", "NFC folder files\nare not deleted\nhere.");
         show_tag(app);
         return;
     }
@@ -2989,29 +3045,35 @@ static void db_clear(App* app) {
     for(uint16_t i = 0; i < app->db_count; i++) furi_string_free(app->db_names[i]);
     free(app->db_names);
     free(app->db_is_dir);
+    free(app->db_from_nfc);
     app->db_names = NULL;
     app->db_is_dir = NULL;
+    app->db_from_nfc = NULL;
     app->db_count = 0;
     app->db_capacity = 0;
 }
 
-static bool db_push(App* app, const char* name, bool is_dir) {
+static bool db_push(App* app, const char* name, bool is_dir, bool from_nfc) {
     if(app->db_count == app->db_capacity) {
         uint16_t next = app->db_capacity == 0 ? 32 : (uint16_t)(app->db_capacity * 2);
         if(next < app->db_capacity) return false;
         FuriString** names = realloc(app->db_names, (size_t)next * sizeof(FuriString*));
         uint8_t* dirs = realloc(app->db_is_dir, next);
-        if(!names || !dirs) {
+        uint8_t* nfc = realloc(app->db_from_nfc, next);
+        if(!names || !dirs || !nfc) {
             if(names) app->db_names = names;
             if(dirs) app->db_is_dir = dirs;
+            if(nfc) app->db_from_nfc = nfc;
             return false;
         }
         app->db_names = names;
         app->db_is_dir = dirs;
+        app->db_from_nfc = nfc;
         app->db_capacity = next;
     }
     app->db_names[app->db_count] = furi_string_alloc_set(name);
     app->db_is_dir[app->db_count] = is_dir ? 1 : 0;
+    app->db_from_nfc[app->db_count] = from_nfc ? 1 : 0;
     app->db_count++;
     return true;
 }
@@ -3020,6 +3082,7 @@ static void db_sort(App* app) {
     for(uint16_t i = 1; i < app->db_count; i++) {
         FuriString* name = app->db_names[i];
         uint8_t is_dir = app->db_is_dir[i];
+        uint8_t from_nfc = app->db_from_nfc[i];
         uint16_t j = i;
         while(j > 0) {
             uint8_t prev_dir = app->db_is_dir[j - 1];
@@ -3030,79 +3093,160 @@ static void db_sort(App* app) {
             if(!earlier) break;
             app->db_names[j] = app->db_names[j - 1];
             app->db_is_dir[j] = prev_dir;
+            app->db_from_nfc[j] = app->db_from_nfc[j - 1];
             j--;
         }
         app->db_names[j] = name;
         app->db_is_dir[j] = is_dir;
+        app->db_from_nfc[j] = from_nfc;
     }
 }
 
 static bool db_is_root(const App* app) {
-    return furi_string_cmp_str(app->db_path, AMIIBO_DB_PATH) == 0;
-}
-
-static bool db_at_nfc_root(const App* app) {
-    return furi_string_cmp_str(app->db_path, AMIIBO_NFC_PATH) == 0;
+    return furi_string_cmp(app->db_path, app->db_home) == 0;
 }
 
 static bool db_in_nfc_tree(const App* app) {
     return path_is_nfc_library(furi_string_get_cstr(app->db_path));
 }
 
+/* Merged Database root: this row lives under nfc_lib_root, not apps_data/db. */
+static bool db_row_from_nfc(const App* app, uint16_t index) {
+    return db_is_root(app) && app->db_from_nfc && app->db_from_nfc[index] &&
+           !furi_string_empty(app->nfc_lib_root) &&
+           furi_string_cmp(app->db_home, app->nfc_lib_root) != 0;
+}
+
+static const char* db_row_parent(const App* app, uint16_t index) {
+    if(db_row_from_nfc(app, index)) return furi_string_get_cstr(app->nfc_lib_root);
+    return furi_string_get_cstr(app->db_path);
+}
+
+/* Skip empty/keys-only dirs and a chain of single-child wrappers so Database
+ * opens on series folders / loose dumps, not "NFC saved" or "Amiibo db". */
+static void nfc_flatten_root(App* app, FuriString* out) {
+    furi_string_reset(out);
+    if(!nfc_library_dir_exists(app->storage)) return;
+    if(!folder_has_tags(app, AMIIBO_NFC_PATH)) return;
+    furi_string_set(out, AMIIBO_NFC_PATH);
+
+    FuriString* only = furi_string_alloc();
+    FuriString* child = furi_string_alloc();
+    for(uint8_t skip = 0; skip < NFC_WRAPPER_MAX_SKIP; skip++) {
+        unsigned useful_dirs = 0;
+        unsigned useful_files = 0;
+        File* dir = storage_file_alloc(app->storage);
+        bool opened = storage_dir_open(dir, furi_string_get_cstr(out));
+        if(opened) {
+            FileInfo info;
+            char name[256];
+            while(storage_dir_read(dir, &info, name, (uint16_t)sizeof(name))) {
+                db_busy_pulse(app);
+                if(name[0] == '\0' || name[0] == '.') continue;
+                furi_string_printf(child, "%s/%s", furi_string_get_cstr(out), name);
+                if(info.flags & FSF_DIRECTORY) {
+                    if(folder_has_tags(app, furi_string_get_cstr(child))) {
+                        useful_dirs++;
+                        furi_string_set(only, child);
+                    }
+                } else if(dump_ok(app->storage, furi_string_get_cstr(child), name, &info)) {
+                    useful_files++;
+                }
+            }
+            storage_dir_close(dir);
+        }
+        storage_file_free(dir);
+        if(!opened || useful_files > 0 || useful_dirs != 1) break;
+        furi_string_set(out, only);
+    }
+    furi_string_free(only);
+    furi_string_free(child);
+}
+
+static void resolve_db_home(App* app) {
+    nfc_flatten_root(app, app->nfc_lib_root);
+    if(!folder_has_tags(app, AMIIBO_DB_PATH) && !furi_string_empty(app->nfc_lib_root)) {
+        furi_string_set(app->db_home, app->nfc_lib_root);
+    } else {
+        furi_string_set(app->db_home, AMIIBO_DB_PATH);
+    }
+}
+
+static bool db_has_name(const App* app, const char* name) {
+    for(uint16_t i = 0; i < app->db_count; i++) {
+        if(db_name_cmp(furi_string_get_cstr(app->db_names[i]), name) == 0) return true;
+    }
+    return false;
+}
+
+static void db_load_folder(App* app, const char* folder, bool from_nfc, bool skip_existing) {
+    File* dir = storage_file_alloc(app->storage);
+    if(!storage_dir_open(dir, folder)) {
+        storage_file_free(dir);
+        return;
+    }
+    FileInfo info;
+    char name[256];
+    while(storage_dir_read(dir, &info, name, (uint16_t)sizeof(name))) {
+        db_busy_pulse(app);
+        if(name[0] == '\0' || name[0] == '.') continue;
+        if(skip_existing && db_has_name(app, name)) continue;
+        bool is_dir = (info.flags & FSF_DIRECTORY) != 0;
+        if(!is_dir) {
+            if(!ends_with_i(name, ".bin") && !ends_with_i(name, ".nfc")) continue;
+            FuriString* path = furi_string_alloc_printf("%s/%s", folder, name);
+            bool ok = dump_ok(app->storage, furi_string_get_cstr(path), name, &info);
+            furi_string_free(path);
+            if(!ok) continue;
+        } else {
+            FuriString* child = furi_string_alloc_printf("%s/%s", folder, name);
+            bool has = folder_has_tags(app, furi_string_get_cstr(child));
+            furi_string_free(child);
+            if(!has) continue;
+        }
+        if(app->db_count >= DIR_LIST_MAX || !db_push(app, name, is_dir, from_nfc)) {
+            app->list_cut = true;
+            break;
+        }
+    }
+    storage_dir_close(dir);
+    storage_file_free(dir);
+}
+
 static void db_load(App* app) {
     db_clear(app);
     app->list_cut = false;
-    app->db_nfc_entry = UINT16_MAX;
-    File* dir = storage_file_alloc(app->storage);
-    bool opened = storage_dir_open(dir, furi_string_get_cstr(app->db_path));
+
+    if(app->db_depth == 0) {
+        resolve_db_home(app);
+        /* First Database screen is the useful library, never a wrapper stub. */
+        furi_string_set(app->db_path, app->db_home);
+    }
+
+    File* probe = storage_file_alloc(app->storage);
+    bool opened = storage_dir_open(probe, furi_string_get_cstr(app->db_path));
+    if(opened) storage_dir_close(probe);
+    storage_file_free(probe);
     if(!opened && !db_is_root(app)) {
-        storage_file_free(dir);
-        furi_string_set(app->db_path, AMIIBO_DB_PATH);
+        furi_string_set(app->db_path, app->db_home);
         app->db_depth = 0;
         db_load(app);
         return;
     }
     if(opened) {
-        FileInfo info;
-        char name[256];
-        while(storage_dir_read(dir, &info, name, (uint16_t)sizeof(name))) {
-            db_busy_pulse(app);
-            if(name[0] == '\0' || name[0] == '.') continue;
-            bool is_dir = (info.flags & FSF_DIRECTORY) != 0;
-            if(!is_dir) {
-                if(!ends_with_i(name, ".bin") && !ends_with_i(name, ".nfc")) continue;
-                FuriString* path = furi_string_alloc_printf(
-                    "%s/%s", furi_string_get_cstr(app->db_path), name);
-                bool ok = dump_ok(app->storage, furi_string_get_cstr(path), name, &info);
-                furi_string_free(path);
-                if(!ok) continue;
-            } else if(db_in_nfc_tree(app)) {
-                /* Nested NFC saved: hide empty / keys-only folders. */
-                FuriString* child = furi_string_alloc_printf(
-                    "%s/%s", furi_string_get_cstr(app->db_path), name);
-                unsigned tags = count_tags_in(app, furi_string_get_cstr(child));
-                furi_string_free(child);
-                if(tags == 0) continue;
-            }
-            if(app->db_count >= DIR_LIST_MAX || !db_push(app, name, is_dir)) {
-                app->list_cut = true;
-                break;
-            }
-        }
-        storage_dir_close(dir);
+        db_load_folder(app, furi_string_get_cstr(app->db_path), db_in_nfc_tree(app), false);
     }
-    storage_file_free(dir);
-    db_sort(app);
 
-    /* Database root also offers the Flipper NFC Saved tree (read-only). */
-    if(db_is_root(app) && !app->list_cut && nfc_library_dir_exists(app->storage)) {
-        unsigned tags = count_tags_in(app, AMIIBO_NFC_PATH);
-        if(tags > 0 && app->db_count < DIR_LIST_MAX) {
-            if(db_push(app, AMIIBO_NFC_ENTRY, true)) {
-                app->db_nfc_entry = app->db_count - 1;
-            }
-        }
+    /* Both libraries have dumps: list NFC useful-root children on this same
+     * first screen. Duplicate names keep the apps_data (writable) copy. */
+    if(db_is_root(app) && !app->list_cut &&
+       furi_string_cmp_str(app->db_home, AMIIBO_DB_PATH) == 0 &&
+       !furi_string_empty(app->nfc_lib_root) &&
+       furi_string_cmp(app->db_path, app->nfc_lib_root) != 0) {
+        db_load_folder(app, furi_string_get_cstr(app->nfc_lib_root), true, true);
     }
+
+    db_sort(app);
 }
 
 static void show_database(App* app) {
@@ -3113,12 +3257,15 @@ static void show_database(App* app) {
     FuriString* title = furi_string_alloc();
     if(db_is_root(app)) {
         furi_string_set(title, "Amiibo Database");
-    } else if(db_at_nfc_root(app)) {
-        furi_string_set(title, AMIIBO_NFC_ENTRY);
     } else {
         path_extract_filename(app->db_path, title, false);
     }
     unsigned title_count = count_tags_in(app, furi_string_get_cstr(app->db_path));
+    if(db_is_root(app) && furi_string_cmp_str(app->db_home, AMIIBO_DB_PATH) == 0 &&
+       !furi_string_empty(app->nfc_lib_root) &&
+       furi_string_cmp(app->db_path, app->nfc_lib_root) != 0) {
+        title_count += count_tags_in(app, furi_string_get_cstr(app->nfc_lib_root));
+    }
     list_reset(app);
     list_header(app, furi_string_get_cstr(title), title_count, true);
     furi_string_free(title);
@@ -3133,16 +3280,10 @@ static void show_database(App* app) {
             bool folder = app->db_is_dir[i] != 0;
             if(folder) {
                 furi_string_cat(label, "/");
-                if(db_is_root(app) && i == app->db_nfc_entry) {
-                    row_count = count_tags_in(app, AMIIBO_NFC_PATH);
-                } else {
-                    FuriString* child = furi_string_alloc_printf(
-                        "%s/%s",
-                        furi_string_get_cstr(app->db_path),
-                        furi_string_get_cstr(app->db_names[i]));
-                    row_count = count_tags_in(app, furi_string_get_cstr(child));
-                    furi_string_free(child);
-                }
+                FuriString* child = furi_string_alloc_printf(
+                    "%s/%s", db_row_parent(app, i), furi_string_get_cstr(app->db_names[i]));
+                row_count = count_tags_in(app, furi_string_get_cstr(child));
+                furi_string_free(child);
             } else {
                 size_t dot = furi_string_search_rchar(label, '.');
                 if(dot != FURI_STRING_FAILURE) furi_string_left(label, dot);
@@ -3151,10 +3292,6 @@ static void show_database(App* app) {
             furi_string_free(label);
         }
     }
-    if(app->db_reselect_nfc && app->db_nfc_entry != UINT16_MAX) {
-        app->db_index = app->db_nfc_entry;
-    }
-    app->db_reselect_nfc = false;
     if(app->db_count > 0 && app->db_index >= app->db_count) app->db_index = 0;
     list_select(app, app->db_count == 0 ? MenuEmpty : MenuFileBase + app->db_index);
     db_busy_end(app);
@@ -3168,22 +3305,26 @@ static void db_up(App* app) {
         show_menu(app);
         return;
     }
-    if(db_at_nfc_root(app)) {
-        furi_string_set(app->db_path, AMIIBO_DB_PATH);
-        app->db_depth = 0;
-        app->db_reselect_nfc = true;
-        show_database(app);
-        return;
-    }
     if(app->db_depth == 0) {
         show_menu(app);
         return;
     }
     size_t slash = furi_string_search_rchar(app->db_path, '/');
     if(slash != FURI_STRING_FAILURE) furi_string_left(app->db_path, slash);
+    /* Merged root: a first-level NFC series' parent is nfc_lib_root. Jump
+     * back to apps_data/db (the virtual Database home) instead of showing
+     * the wrapper folder. */
+    if(!furi_string_empty(app->nfc_lib_root) &&
+       furi_string_cmp(app->db_path, app->nfc_lib_root) == 0 &&
+       furi_string_cmp(app->db_home, app->nfc_lib_root) != 0) {
+        furi_string_set(app->db_path, app->db_home);
+        app->db_depth = 0;
+        app->db_index = app->db_stack[0];
+        show_database(app);
+        return;
+    }
     app->db_depth--;
     app->db_index = app->db_stack[app->db_depth];
-    /* Nested under /ext/nfc/... → parent may be the NFC root. */
     show_database(app);
 }
 
@@ -3195,8 +3336,12 @@ static void open_db_item(App* app, uint16_t index) {
     app->db_index = index;
     if(app->db_is_dir[index]) {
         if(app->db_depth < 8) app->db_stack[app->db_depth++] = index;
-        if(db_is_root(app) && index == app->db_nfc_entry) {
-            furi_string_set(app->db_path, AMIIBO_NFC_PATH);
+        if(db_row_from_nfc(app, index)) {
+            furi_string_printf(
+                app->db_path,
+                "%s/%s",
+                furi_string_get_cstr(app->nfc_lib_root),
+                furi_string_get_cstr(app->db_names[index]));
         } else {
             furi_string_cat_printf(
                 app->db_path, "/%s", furi_string_get_cstr(app->db_names[index]));
@@ -3208,7 +3353,7 @@ static void open_db_item(App* app, uint16_t index) {
     furi_string_printf(
         app->path,
         "%s/%s",
-        furi_string_get_cstr(app->db_path),
+        db_row_parent(app, index),
         furi_string_get_cstr(app->db_names[index]));
     if(!load_selected(app)) {
         show_database(app);
@@ -3257,7 +3402,7 @@ static void step_tag(App* app, int dir) {
             furi_string_printf(
                 app->path,
                 "%s/%s",
-                furi_string_get_cstr(app->db_path),
+                db_row_parent(app, (uint16_t)next),
                 furi_string_get_cstr(app->db_names[next]));
             ok = load_selected(app);
             if(ok) {
@@ -3593,7 +3738,6 @@ int32_t flipper_amiibo_app(void* arg) {
     App* app = malloc(sizeof(App));
     memset(app, 0, sizeof(App));
     app->auto_uid = true;
-    app->db_nfc_entry = UINT16_MAX;
 
     app->storage = furi_record_open(RECORD_STORAGE);
     app->dialogs = furi_record_open(RECORD_DIALOGS);
@@ -3610,6 +3754,8 @@ int32_t flipper_amiibo_app(void* arg) {
 
     app->path = furi_string_alloc_set(AMIIBO_DB_PATH);
     app->db_path = furi_string_alloc_set(AMIIBO_DB_PATH);
+    app->db_home = furi_string_alloc_set(AMIIBO_DB_PATH);
+    app->nfc_lib_root = furi_string_alloc();
     for(uint8_t i = 0; i < FILE_MAX; i++) app->files[i] = furi_string_alloc();
     app->info = furi_string_alloc();
     app->device = nfc_device_alloc();
@@ -3757,6 +3903,8 @@ int32_t flipper_amiibo_app(void* arg) {
     nfc_device_free(app->device);
     furi_string_free(app->info);
     db_clear(app);
+    furi_string_free(app->nfc_lib_root);
+    furi_string_free(app->db_home);
     furi_string_free(app->db_path);
     furi_string_free(app->path);
     for(uint8_t i = 0; i < FILE_MAX; i++) furi_string_free(app->files[i]);

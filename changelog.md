@@ -1,7 +1,7 @@
 v1.4:
 Amiibo Blast runs UID regen and NFC stop/start on a worker thread so the GUI tick does not block on NFC. Blast stays silent. The Settings Click volume option and its speaker helpers are removed. Back still ends the run. About and Help include a plain note that the app is for Flipper official software and that custom software (Momentum, Xtreme, etc.) may need a matching app build. No startup banner. Splash overall duration is 750 ms shorter (last-frame hold 2.0 s → 1.25 s).
 
-Amiibo Database lists a read-only **NFC saved** entry for `/ext/nfc` (Flipper NFC app Saved folder), including nested folders. Empty folders under that tree are hidden. The app never overwrites, moves, renames, or deletes files outside `/ext/apps_data/flipper_amiibo/`.
+Amiibo Database opens on the real series folders (and loose dumps), not wrapper stubs such as **NFC saved** or a single **Amiibo db** folder under `/ext/nfc`. If `apps_data/flipper_amiibo/db` is empty, Database uses the flattened NFC library. If both have dumps, the first screen lists both (apps_data names win on a clash). Nested folders work. Empty and keys-only folders stay hidden. The app never overwrites, moves, renames, or deletes files outside `/ext/apps_data/flipper_amiibo/`.
 
 Key discovery walks `/ext/nfc` recursively the same way as apps_data and the database folder: `key_retail.bin`, `amiibo_keys.bin`, and split `unfixed-info.bin` + `locked-secret.bin` in any nested folder. Fixed top-level `/ext/nfc` and `/ext/nfc/assets` key paths still work first. Keys stay read-only.
 
