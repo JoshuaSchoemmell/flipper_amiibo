@@ -55,20 +55,11 @@ typedef enum {
     MenuAuto,
     MenuKeys,
     MenuSort,
-    MenuClickVol,
     MenuDeleteScanned,
     MenuDeleteFavorites,
     MenuEmpty,
     MenuPlaylistMk8,
 } MenuId;
-
-typedef enum {
-    ClickVolOff = 0,
-    ClickVolLow = 1,
-    ClickVolMed = 2,
-    ClickVolHigh = 3,
-    ClickVolMax = 4,
-} ClickVolume;
 
 #define FILE_MAX 40
 /* One database folder keeps this many names. Each name is stored twice (the
@@ -168,7 +159,6 @@ typedef struct {
     bool dirty;
     bool auto_uid;
     bool sort_series;
-    ClickVolume click_vol;
     bool list_cut;
     bool cut_notice;
     ViewId notice_return;
@@ -177,9 +167,9 @@ typedef struct {
     bool blast_list;
     bool blasting;
     bool blast_on_air;
-    uint32_t blast_phase_started;
     uint32_t blast_index;
     uint8_t blast_saved[AMIIBO_TAG_SIZE];
+    FuriThread* blast_thread;
     bool playlist_running;
     bool playlist_on_air;
     uint8_t playlist_index;
@@ -252,10 +242,7 @@ static const char HELP[] =
     "ID. Back ends the\n"
     "run.\n"
     "This needs the key\n"
-    "file. A click can\n"
-    "play when a new ID\n"
-    "goes on air. Set the\n"
-    "level in Settings.\n"
+    "file.\n"
     "\n"
     "Amiibo Playlist\n"
     "Runs a fixed list of\n"
@@ -377,15 +364,6 @@ static const char HELP[] =
     "for Favorites and\n"
     "Scanned Amiibos.\n"
     "\n"
-    "Click volume sets\n"
-    "Off, Low, Med, High,\n"
-    "or Max for Blast\n"
-    "clicks.\n"
-    "Med is the default.\n"
-    "Changing it plays a\n"
-    "test click at that\n"
-    "level.\n"
-    "\n"
     "Delete Scanned Amiibos\n"
     "removes scans only.\n"
     "Delete Favorites\n"
@@ -506,44 +484,6 @@ static void show_database(App* app);
 static void show_playlist_list(App* app);
 static void widget_callback(GuiButtonType button, InputType type, void* context);
 static void submenu_callback(void* context, uint32_t index);
-
-/* Transmit click for Blast and Settings preview (not Playlist).
- * Off / Low / Med / High / Max (equal steps). Default Med.
- *
- * Uses furi_hal_speaker directly (not the notification queue) so NFC blink
- * sequences and stealth-muted notification sound cannot swallow the beep. */
-static float click_volume_level(ClickVolume level) {
-    if(level == ClickVolLow) return 0.25f;
-    if(level == ClickVolMed) return 0.50f;
-    if(level == ClickVolHigh) return 0.75f;
-    if(level == ClickVolMax) return 1.00f;
-    return 0.0f;
-}
-
-static const char* click_volume_label(ClickVolume level) {
-    if(level == ClickVolOff) return "Click volume: Off";
-    if(level == ClickVolLow) return "Click volume: Low";
-    if(level == ClickVolMed) return "Click volume: Med";
-    if(level == ClickVolHigh) return "Click volume: High";
-    return "Click volume: Max";
-}
-
-static ClickVolume click_volume_next(ClickVolume level) {
-    return (ClickVolume)(((unsigned)level + 1u) % 5u);
-}
-
-static void amiibo_transmit_click(App* app) {
-    if(app->click_vol == ClickVolOff) return;
-    float vol = click_volume_level(app->click_vol);
-    if(vol <= 0.0f) return;
-    /* Direct HAL: unmistakable short beep, blocks the calling thread. */
-    if(furi_hal_speaker_acquire(250)) {
-        furi_hal_speaker_start(2000.0f, vol);
-        furi_delay_ms(120);
-        furi_hal_speaker_stop();
-        furi_hal_speaker_release();
-    }
-}
 
 typedef struct {
     const char* costume;
@@ -696,19 +636,15 @@ static void save_settings(App* app);
 static void load_settings(App* app) {
     app->auto_uid = true;
     app->sort_series = false;
-    app->click_vol = ClickVolMed;
     File* file = storage_file_alloc(app->storage);
     if(storage_file_open(file, AMIIBO_SETTINGS_PATH, FSAM_READ, FSOM_OPEN_EXISTING)) {
         char value[4];
         size_t read = storage_file_read(file, value, sizeof(value));
         if(read >= 1) app->auto_uid = value[0] != '0';
         if(read >= 2) app->sort_series = value[1] == '1';
-        if(read >= 3) {
-            unsigned level = (unsigned)(value[2] - '0');
-            if(level <= (unsigned)ClickVolMax) app->click_vol = (ClickVolume)level;
-        }
+        /* Older builds stored click volume in byte 2; ignore it. */
         storage_file_close(file);
-        if(read != 3) save_settings(app);
+        if(read != 2) save_settings(app);
     }
     storage_file_free(file);
 }
@@ -716,10 +652,9 @@ static void load_settings(App* app) {
 static void save_settings(App* app) {
     File* file = storage_file_alloc(app->storage);
     if(storage_file_open(file, AMIIBO_SETTINGS_PATH, FSAM_WRITE, FSOM_CREATE_ALWAYS)) {
-        char value[3];
+        char value[2];
         value[0] = app->auto_uid ? '1' : '0';
         value[1] = app->sort_series ? '1' : '0';
-        value[2] = (char)('0' + (unsigned)app->click_vol);
         storage_file_write(file, value, sizeof(value));
         storage_file_close(file);
     }
@@ -1555,7 +1490,6 @@ static void show_settings(App* app) {
         0,
         false,
         MenuSort);
-    list_add(app, click_volume_label(app->click_vol), 0, false, MenuClickVol);
     list_add(app, "Delete Scanned Amiibos", 0, false, MenuDeleteScanned);
     list_add(app, "Delete Favorites", 0, false, MenuDeleteFavorites);
     if(app->settings_index == 0) app->settings_index = MenuVersion;
@@ -1703,11 +1637,9 @@ static void show_cleanup(App* app, CleanupKind kind) {
     view_dispatcher_switch_to_view(app->dispatcher, ViewCleanup);
 }
 
-static bool make_new_uid(App* app) {
-    if(!app->keys_loaded) {
-        app_alert(app, "Key file needed", "Copy key_retail.bin\ninto the app folder.");
-        return false;
-    }
+/* Quiet for Blast worker (no dialogs). GUI paths wrap with alerts. */
+static bool make_new_uid_quiet(App* app) {
+    if(!app->keys_loaded) return false;
     uint8_t uid[7];
     uint8_t current[7];
     amiibo_uid_from_tag(app->tag, current);
@@ -1715,8 +1647,15 @@ static bool make_new_uid(App* app) {
         make_uid(uid);
         if(memcmp(uid, current, sizeof(uid)) != 0) break;
     }
-    AmiiboResult result = amiibo_set_uid(app->tag, &app->keys, uid);
-    if(result != AmiiboOk) {
+    return amiibo_set_uid(app->tag, &app->keys, uid) == AmiiboOk;
+}
+
+static bool make_new_uid(App* app) {
+    if(!app->keys_loaded) {
+        app_alert(app, "Key file needed", "Copy key_retail.bin\ninto the app folder.");
+        return false;
+    }
+    if(!make_new_uid_quiet(app)) {
         app_alert(app, "Not signed", "The dump did not\nmatch the key file.");
         return false;
     }
@@ -1854,6 +1793,9 @@ enum {
     EventBlastStop = 233,
     EventPlaylistStop = 234,
     EventPlaylistNext = 235,
+    EventBlastUiOnAir = 236,
+    EventBlastUiPause = 237,
+    EventBlastFail = 238,
 };
 
 #define READ_WAIT_MS 5000
@@ -1943,6 +1885,8 @@ typedef struct {
 #define SPLASH_HOLD_MS 2000
 #define BLAST_SEND_MS 1000
 #define BLAST_PAUSE_MS 2000
+#define BLAST_WORKER_STACK 4096
+#define BLAST_WAIT_SLICE_MS 20
 
 static void blast_restore(App* app) {
     memcpy(app->tag, app->blast_saved, AMIIBO_TAG_SIZE);
@@ -1950,6 +1894,7 @@ static void blast_restore(App* app) {
     app->dirty = false;
 }
 
+/* GUI-only: widget + blink. Worker owns NFC stop/start and UID regen. */
 static void blast_show(App* app, bool on_air) {
     uint8_t uid[7];
     char uid_text[24];
@@ -1968,37 +1913,89 @@ static void blast_show(App* app, bool on_air) {
     widget_add_button_element(app->widget, GuiButtonTypeLeft, "Back", widget_callback, app);
     app->current = ViewEmulate;
     view_dispatcher_switch_to_view(app->dispatcher, ViewTag);
-    if(on_air) notification_message(app->notifications, &sequence_blink_start_magenta);
+    if(on_air) {
+        notification_message(app->notifications, &sequence_blink_start_magenta);
+    } else {
+        notification_message(app->notifications, &sequence_blink_stop);
+    }
 }
 
-static bool blast_go_on_air(App* app) {
-    if(!make_new_uid(app)) return false;
+static void blast_wait_ms(App* app, uint32_t ms) {
+    uint32_t start = furi_get_tick();
+    uint32_t need = furi_ms_to_ticks(ms);
+    while(app->blasting) {
+        if((furi_get_tick() - start) >= need) break;
+        furi_delay_ms(BLAST_WAIT_SLICE_MS);
+    }
+}
+
+static bool blast_worker_go_on_air(App* app) {
+    if(!make_new_uid_quiet(app)) return false;
     pages_from_tag(app);
-    amiibo_transmit_click(app);
     app->nfc = nfc_alloc();
     const MfUltralightData* data = nfc_device_get_data(app->device, NfcProtocolMfUltralight);
     app->listener = nfc_listener_alloc(app->nfc, NfcProtocolMfUltralight, data);
     nfc_listener_start(app->listener, NULL, NULL);
     app->emulating = true;
     app->blast_on_air = true;
-    app->blast_phase_started = furi_get_tick();
-    blast_show(app, true);
     return true;
 }
 
-static void blast_pause(App* app) {
-    stop_listener(app, false, false);
+static void blast_worker_pause_nfc(App* app) {
+    if(app->emulating) stop_listener(app, false, false);
     app->blast_on_air = false;
-    app->blast_phase_started = furi_get_tick();
-    blast_show(app, false);
+}
+
+static int32_t blast_worker(void* context) {
+    App* app = context;
+    while(app->blasting) {
+        if(!blast_worker_go_on_air(app)) {
+            view_dispatcher_send_custom_event(app->dispatcher, EventBlastFail);
+            break;
+        }
+        if(app->blasting) {
+            view_dispatcher_send_custom_event(app->dispatcher, EventBlastUiOnAir);
+        }
+        blast_wait_ms(app, BLAST_SEND_MS);
+        blast_worker_pause_nfc(app);
+        if(!app->blasting) break;
+        view_dispatcher_send_custom_event(app->dispatcher, EventBlastUiPause);
+        blast_wait_ms(app, BLAST_PAUSE_MS);
+    }
+    blast_worker_pause_nfc(app);
+    return 0;
+}
+
+static void blast_join_worker(App* app) {
+    if(!app->blast_thread) return;
+    furi_thread_join(app->blast_thread);
+    furi_thread_free(app->blast_thread);
+    app->blast_thread = NULL;
 }
 
 static void blast_stop(App* app) {
-    if(!app->blasting) return;
+    if(!app->blasting && !app->blast_thread) return;
     app->blasting = false;
+    blast_join_worker(app);
     app->blast_on_air = false;
     if(app->emulating) stop_listener(app, false, false);
+    notification_message(app->notifications, &sequence_blink_stop);
     blast_restore(app);
+    show_tag(app);
+}
+
+static void blast_fail_ui(App* app) {
+    app->blasting = false;
+    blast_join_worker(app);
+    app->blast_on_air = false;
+    if(app->emulating) stop_listener(app, false, false);
+    notification_message(app->notifications, &sequence_blink_stop);
+    blast_restore(app);
+    if(!app->keys_loaded) {
+        app_alert(app, "Key file needed", "Copy key_retail.bin\ninto the app folder.");
+    } else {
+        app_alert(app, "Not signed", "The dump did not\nmatch the key file.");
+    }
     show_tag(app);
 }
 
@@ -2007,28 +2004,20 @@ static void blast_start(App* app) {
         app_alert(app, "No dump", "Open an Amiibo\nfirst.");
         return;
     }
-    memcpy(app->blast_saved, app->tag, AMIIBO_TAG_SIZE);
-    app->blasting = true;
-    if(!blast_go_on_air(app)) {
-        app->blasting = false;
-        blast_restore(app);
-        show_tag(app);
-    }
-}
-
-static void blast_tick(App* app) {
-    if(!app->blasting) return;
-    uint32_t phase_ms = app->blast_on_air ? BLAST_SEND_MS : BLAST_PAUSE_MS;
-    if((furi_get_tick() - app->blast_phase_started) < furi_ms_to_ticks(phase_ms)) return;
-    if(app->blast_on_air) {
-        blast_pause(app);
+    if(!app->keys_loaded) {
+        app_alert(app, "Key file needed", "Copy key_retail.bin\ninto the app folder.");
         return;
     }
-    if(!blast_go_on_air(app)) {
-        app->blasting = false;
-        blast_restore(app);
-        show_tag(app);
-    }
+    if(app->blast_thread) blast_stop(app);
+
+    memcpy(app->blast_saved, app->tag, AMIIBO_TAG_SIZE);
+    app->blasting = true;
+    app->blast_on_air = false;
+    blast_show(app, false);
+
+    app->blast_thread =
+        furi_thread_alloc_ex("AmiiboBlast", BLAST_WORKER_STACK, blast_worker, app);
+    furi_thread_start(app->blast_thread);
 }
 
 static bool playlist_dir_exists(Storage* storage, const char* path) {
@@ -2200,7 +2189,6 @@ static bool playlist_go_on_air(App* app) {
     app->policy = UidForceOff;
     app->figure_read = true;
     pages_from_tag(app);
-    /* No transmit click on playlist — user paces with Next. */
     app->nfc = nfc_alloc();
     const MfUltralightData* data = nfc_device_get_data(app->device, NfcProtocolMfUltralight);
     app->listener = nfc_listener_alloc(app->nfc, NfcProtocolMfUltralight, data);
@@ -2296,7 +2284,7 @@ static void show_playlist_list(App* app) {
 static void app_tick(void* context) {
     App* app = context;
     if(app->current == ViewCleanup) cleanup_hold_tick(app);
-    if(app->blasting) blast_tick(app);
+    /* Blast NFC/UID runs on blast_thread; tick must not block on NFC or speaker. */
     if(app->current != ViewSplash) return;
     uint32_t frame_ticks = furi_ms_to_ticks(SPLASH_FRAME_MS);
     uint32_t elapsed = furi_get_tick() - app->splash_started;
@@ -3221,6 +3209,18 @@ static bool custom_event(void* context, uint32_t event) {
         blast_stop(app);
         return true;
     }
+    if(event == EventBlastUiOnAir) {
+        if(app->blasting) blast_show(app, true);
+        return true;
+    }
+    if(event == EventBlastUiPause) {
+        if(app->blasting) blast_show(app, false);
+        return true;
+    }
+    if(event == EventBlastFail) {
+        if(app->blasting || app->blast_thread) blast_fail_ui(app);
+        return true;
+    }
     if(event == EventPlaylistStop) {
         playlist_stop(app);
         return true;
@@ -3321,11 +3321,6 @@ static bool custom_event(void* context, uint32_t event) {
         app->sort_series = !app->sort_series;
         app->in_series = false;
         save_settings(app);
-        show_settings(app);
-    } else if(event == MenuClickVol) {
-        app->click_vol = click_volume_next(app->click_vol);
-        save_settings(app);
-        amiibo_transmit_click(app);
         show_settings(app);
     } else if(event == MenuKeys) {
         if(app->keys_loaded) {
@@ -3579,6 +3574,13 @@ int32_t flipper_amiibo_app(void* arg) {
     show_splash(app);
     view_dispatcher_run(app->dispatcher);
 
+    if(app->blasting || app->blast_thread) {
+        app->blasting = false;
+        blast_join_worker(app);
+        app->blast_on_air = false;
+        if(app->emulating) stop_listener(app, false, false);
+        notification_message(app->notifications, &sequence_blink_stop);
+    }
     if(app->playlist_running) {
         app->playlist_running = false;
         playlist_cleanup_nfc(app);
