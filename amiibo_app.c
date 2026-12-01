@@ -371,7 +371,15 @@ static const char HELP[] =
     "Hold Up for\n"
     "2 seconds. The\n"
     "downloaded database\n"
-    "stays.\n";
+    "stays.\n"
+    "\n"
+    "Firmware\n"
+    "This FAP targets\n"
+    "official API 88\n"
+    "(OFW / ufbt 1.5.1).\n"
+    "Momentum, Xtreme, and\n"
+    "other custom FW need\n"
+    "a matching rebuild.\n";
 
 static const char ABOUT[] =
     "Amiibo is a trademark\n"
@@ -389,7 +397,13 @@ static const char ABOUT[] =
     "Open source.\n"
     "\n"
     "Does not own Amiibo\n"
-    "or Nintendo content.\n";
+    "or Nintendo content.\n"
+    "\n"
+    "Firmware\n"
+    "Built for official\n"
+    "API 88 (ufbt 1.5.1).\n"
+    "Other FW needs a\n"
+    "matching rebuild.\n";
 
 typedef struct {
     uint16_t scroll;
