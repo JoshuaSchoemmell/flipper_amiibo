@@ -642,7 +642,7 @@ static void load_settings(App* app) {
         size_t read = storage_file_read(file, value, sizeof(value));
         if(read >= 1) app->auto_uid = value[0] != '0';
         if(read >= 2) app->sort_series = value[1] == '1';
-        /* Older builds stored click volume in byte 2; ignore it. */
+        /* Ignore any trailing bytes from older settings files. */
         storage_file_close(file);
         if(read != 2) save_settings(app);
     }
@@ -2284,7 +2284,7 @@ static void show_playlist_list(App* app) {
 static void app_tick(void* context) {
     App* app = context;
     if(app->current == ViewCleanup) cleanup_hold_tick(app);
-    /* Blast NFC/UID runs on blast_thread; tick must not block on NFC or speaker. */
+    /* Blast NFC/UID runs on blast_thread; tick must not block on NFC. */
     if(app->current != ViewSplash) return;
     uint32_t frame_ticks = furi_ms_to_ticks(SPLASH_FRAME_MS);
     uint32_t elapsed = furi_get_tick() - app->splash_started;
