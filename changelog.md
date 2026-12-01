@@ -1,3 +1,10 @@
+v1.4:
+Amiibo Blast runs UID regen and NFC stop/start on a worker thread so the GUI tick does not block on NFC. Blast stays silent. The Settings Click volume option and its speaker helpers are removed. Back still ends the run. About and Help include a plain note that the app is for Flipper official software and that custom software (Momentum, Xtreme, etc.) may need a matching app build. No startup banner. Splash overall duration is 750 ms shorter (last-frame hold 2.0 s → 1.25 s).
+
+Amiibo Database opens on the real series folders (and loose dumps), not wrapper stubs such as **NFC saved** or a single **Amiibo db** folder under `/ext/nfc`. If `apps_data/flipper_amiibo/db` is empty, Database uses the flattened NFC library. If both have dumps, the first screen lists both (apps_data names win on a clash). Nested folders work. Empty and keys-only folders stay hidden. The app never overwrites, moves, renames, or deletes files outside `/ext/apps_data/flipper_amiibo/`.
+
+Key discovery walks `/ext/nfc` recursively the same way as apps_data and the database folder: `key_retail.bin`, `amiibo_keys.bin`, and split `unfixed-info.bin` + `locked-secret.bin` in any nested folder. Fixed top-level `/ext/nfc` and `/ext/nfc/assets` key paths still work first. Keys stay read-only.
+
 v1.3:
 Amiibo Playlist is a new main-menu picture after Amiibo Blast. It lists one built-in preset, MK8 - All Mii Costumes. That preset walks 21 dumps under the Amiibo Database folder to unlock every amiibo-gated Mii costume in Mario Kart 8 Deluxe. A short description shows before the run. Each dump stays on air until you press Next (Center); Back exits. There is no auto-advance and no playlist click. Missing or bad dumps show as Missing dump on that slot (numbers stay 1–21); Next continues. UIDs are left alone. Paths assume a Full Set layout under apps_data/flipper_amiibo/db. Rosalina also tries Super Mario Amiibo/Rosalina.bin if the Smash name is missing. Splatoon prefers Smash Inkling.bin, then Splatoon Amiibo/Inkling Girl.bin (and color / series alts).
 
