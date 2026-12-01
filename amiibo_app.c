@@ -286,22 +286,21 @@ static const char HELP[] =
     "\n"
     "If you have the file,\n"
     "put key_retail.bin in\n"
-    "apps_data/flipper_amiibo\n"
-    "or in the Amiibo\n"
-    "database folder:\n"
-    "apps_data/flipper_amiibo/db\n"
-    "Any subfolder under\n"
-    "those trees is fine.\n"
+    "apps_data/flipper_amiibo,\n"
+    "the Amiibo database\n"
+    "folder, or the NFC\n"
+    "saved folder. Any\n"
+    "subfolder is fine.\n"
     "\n"
     "Split keys work too:\n"
     "unfixed-info.bin and\n"
     "locked-secret.bin in\n"
     "the same folder.\n"
     "\n"
-    "If amiibo_keys.bin is\n"
-    "already in the nfc\n"
-    "folder, you can leave\n"
-    "it there.\n"
+    "amiibo_keys.bin in the\n"
+    "nfc folder (or nested)\n"
+    "also works. Keys are\n"
+    "never changed.\n"
     "\n"
     "Open Settings to see\n"
     "if the key is ready.\n"
@@ -699,9 +698,10 @@ static void save_settings(App* app) {
 /* Flexible key discovery (ported from PR #2). Uses AMIIBO_* roots so FAP
  * filename remapping cannot hide keys the way APP_DATA_PATH did. */
 #define KEY_HALF_SIZE (AMIIBO_KEY_SIZE / 2)
-#define KEY_WALK_MAX_DEPTH 6
-#define KEY_WALK_MAX_DIRS 200
-#define KEY_WALK_MAX_ENTRIES 800
+/* Caps sized for large nested /ext/nfc libraries (full-set dumps + keys). */
+#define KEY_WALK_MAX_DEPTH 8
+#define KEY_WALK_MAX_DIRS 1000
+#define KEY_WALK_MAX_ENTRIES 8000
 
 typedef struct {
     uint16_t dirs;
@@ -796,7 +796,7 @@ static bool walk_for_keys(App* app, const char* dir, uint8_t depth, KeyWalkBudge
         budget->entries++;
         if(name[0] == '\0' || name[0] == '.') continue;
         if((info.flags & FSF_DIRECTORY) != 0) continue;
-        if(name_eq_i(name, "key_retail.bin")) {
+        if(name_eq_i(name, "key_retail.bin") || name_eq_i(name, "amiibo_keys.bin")) {
             char path[192];
             if(snprintf(path, sizeof(path), "%s/%s", dir, name) < (int)sizeof(path) &&
                load_retail_key_at(app, path)) {
@@ -869,9 +869,10 @@ static void load_keys(App* app) {
         return;
     }
 
-    /* App data tree first, then the downloaded Amiibo library root. */
+    /* App data tree, downloaded Amiibo library, then NFC Saved (read-only). */
     if(search_keys_under(app, AMIIBO_EXT_DATA_DIR)) return;
-    search_keys_under(app, AMIIBO_DB_PATH);
+    if(search_keys_under(app, AMIIBO_DB_PATH)) return;
+    search_keys_under(app, AMIIBO_NFC_PATH);
 }
 
 static void pages_from_tag(App* app) {
@@ -3453,7 +3454,7 @@ static bool custom_event(void* context, uint32_t event) {
             app_alert(
                 app,
                 "Keys missing",
-                "Put key_retail.bin\nin apps_data/\nflipper_amiibo\n(any subfolder)");
+                "Put key_retail.bin\nin apps_data/\nflipper_amiibo, db,\nor nfc (any folder)");
         }
         show_settings(app);
     } else if(event == MenuDeleteScanned) {

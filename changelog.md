@@ -3,6 +3,8 @@ Amiibo Blast runs UID regen and NFC stop/start on a worker thread so the GUI tic
 
 Amiibo Database lists a read-only **NFC saved** entry for `/ext/nfc` (Flipper NFC app Saved folder), including nested folders. Empty folders under that tree are hidden. The app never overwrites, moves, renames, or deletes files outside `/ext/apps_data/flipper_amiibo/`.
 
+Key discovery walks `/ext/nfc` recursively the same way as apps_data and the database folder: `key_retail.bin`, `amiibo_keys.bin`, and split `unfixed-info.bin` + `locked-secret.bin` in any nested folder. Fixed top-level `/ext/nfc` and `/ext/nfc/assets` key paths still work first. Keys stay read-only.
+
 v1.3:
 Amiibo Playlist is a new main-menu picture after Amiibo Blast. It lists one built-in preset, MK8 - All Mii Costumes. That preset walks 21 dumps under the Amiibo Database folder to unlock every amiibo-gated Mii costume in Mario Kart 8 Deluxe. A short description shows before the run. Each dump stays on air until you press Next (Center); Back exits. There is no auto-advance and no playlist click. Missing or bad dumps show as Missing dump on that slot (numbers stay 1–21); Next continues. UIDs are left alone. Paths assume a Full Set layout under apps_data/flipper_amiibo/db. Rosalina also tries Super Mario Amiibo/Rosalina.bin if the Smash name is missing. Splatoon prefers Smash Inkling.bin, then Splatoon Amiibo/Inkling Girl.bin (and color / series alts).
 
