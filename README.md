@@ -53,6 +53,8 @@ Open a saved Amiibo. The buttons are New UID, Emulate, and Del. Saving a favorit
 
 This list is optional. It is for Amiibo files you put on the SD card yourself. You do not need it to use a scan or a favorite. Folders come first, then files, A to Z.
 
+The Database root also shows **NFC saved** when `/ext/nfc` has Amiibo `.nfc` files (including nested folders). That is the Flipper NFC app Saved library. It is read-only in this app: Fav can copy into Favorites; the original under `/ext/nfc` is never changed or deleted.
+
 A .bin file is listed only at 520, 540, or 572 bytes. An .nfc file is listed only when its header looks like an NTAG215 Amiibo. Other NFC dumps are skipped. One folder shows at most 200 names and then says the list was shortened. Favorites and Scanned Amiibos use the same file check, show 40 names, and say so when more are there.
 
 Open a file. The buttons are Fav, Emulate, and New UID.
@@ -60,6 +62,8 @@ Open a file. The buttons are Fav, Emulate, and New UID.
 - **Fav** saves a copy in Favorites and stays on this Amiibo.
 - **Emulate** plays it.
 - **New UID** makes a new ID for this visit only. It does not change the file. This needs the key file.
+
+All app writes (scans, favorites, settings, UID saves on favorites) stay under `/ext/apps_data/flipper_amiibo/`.
 
 A folder named ZE always tries to make a new ID. That needs the key file. A folder named SSB keeps the ID saved in the file.
 
