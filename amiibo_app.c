@@ -1902,7 +1902,9 @@ typedef struct {
 } SplashModel;
 
 #define SPLASH_FRAME_MS 120
-#define SPLASH_HOLD_MS 2000
+/* Hold after the last frame. Total splash ≈ frame_ms * frame_count + hold
+ * (was 3200 ms; shortened by 750 ms for snappier launch). */
+#define SPLASH_HOLD_MS 1250
 #define BLAST_SEND_MS 1000
 #define BLAST_PAUSE_MS 2000
 #define BLAST_WORKER_STACK 4096
