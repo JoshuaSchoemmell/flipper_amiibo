@@ -14,6 +14,8 @@ A downloaded library is optional. The app cannot include Nintendo's key file, or
 
 The code was written with an AI coding assistant under my direction, and I tested it on my Flipper Zero (official firmware 1.5.1).
 
+The shipped FAP is built with official `ufbt` for firmware **1.5.1** / API **88.2**. Custom firmware (Momentum, Xtreme, and similar) usually needs a matching rebuild. About and Help say this in plain language; there is no startup banner.
+
 Open Help in the app for the short steps on the Flipper.
 
 ## Main menu

@@ -373,13 +373,15 @@ static const char HELP[] =
     "downloaded database\n"
     "stays.\n"
     "\n"
-    "Firmware\n"
-    "This FAP targets\n"
-    "official API 88\n"
-    "(OFW / ufbt 1.5.1).\n"
-    "Momentum, Xtreme, and\n"
-    "other custom FW need\n"
-    "a matching rebuild.\n";
+    "Software\n"
+    "This app is made for\n"
+    "the Flipper's official\n"
+    "software. Other custom\n"
+    "software (like\n"
+    "Momentum or Xtreme)\n"
+    "may not work. Use the\n"
+    "matching app build for\n"
+    "your software.\n";
 
 static const char ABOUT[] =
     "Amiibo is a trademark\n"
@@ -399,11 +401,15 @@ static const char ABOUT[] =
     "Does not own Amiibo\n"
     "or Nintendo content.\n"
     "\n"
-    "Firmware\n"
-    "Built for official\n"
-    "API 88 (ufbt 1.5.1).\n"
-    "Other FW needs a\n"
-    "matching rebuild.\n";
+    "Software\n"
+    "This app is made for\n"
+    "the Flipper's official\n"
+    "software. Other custom\n"
+    "software (like\n"
+    "Momentum or Xtreme)\n"
+    "may not work. Use the\n"
+    "matching app build for\n"
+    "your software.\n";
 
 typedef struct {
     uint16_t scroll;
