@@ -1,3 +1,6 @@
+v1.4.1:
+Amiibo Blast no longer joins the NFC worker on the GUI thread when you press Back. If the listener is stuck under a live reader field, Back still returns to the tag view. One NFC session is reused for the whole run, with a short wait for the field to drop before each pause. A watchdog stops the run if a cycle hangs. Timing is still 1 second on air and 2 seconds pause. Favorites files are not written.
+
 v1.4:
 Amiibo Blast runs UID regen and NFC stop/start on a worker thread so the GUI tick does not block on NFC. Blast stays silent. The Settings Click volume option and its speaker helpers are removed. Back still ends the run. About and Help include a plain note that the app is for Flipper official software and that custom software (Momentum, Xtreme, etc.) may need a matching app build. No startup banner. Splash overall duration is 750 ms shorter (last-frame hold 2.0 s → 1.25 s).
 
