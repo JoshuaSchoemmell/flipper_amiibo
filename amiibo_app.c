@@ -73,7 +73,7 @@ typedef enum {
 /* Cap one recursive tag walk so a pathological SD tree cannot hang forever. */
 #define COUNT_WALK_MAX_ENTRIES 20000
 
-#define APP_VERSION "1.4.1"
+#define APP_VERSION "1.4"
 
 /* Stable SD root. Do not use APP_DATA_PATH for browse/settings: Flipper maps
  * /data via furi_thread_get_appid(), which follows the installed FAP filename.
