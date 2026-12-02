@@ -55,6 +55,8 @@ This list is optional. It is for Amiibo files you put on the SD card yourself. Y
 
 Database opens on the real series folders and any loose dumps. If `apps_data/flipper_amiibo/db` is empty, it uses the Amiibo library under `/ext/nfc` and skips wrapper folders (for example a single `Amiibo db` directory). If both locations have dumps, that first screen lists both; matching names keep the apps_data copy. `/ext/nfc` is read-only: Fav copies into Favorites; the original is never changed or deleted. Empty and keys-only folders stay hidden.
 
+The first open of a large library still walks the SD card (hourglass if it takes more than a moment). After that, Database reuses a saved folder list under `apps_data/flipper_amiibo/db_cache.bin` until the library listing changes. That cache is only in the app folder. Amiibo files are not modified.
+
 A .bin file is listed only at 520, 540, or 572 bytes. An .nfc file is listed only when its header looks like an NTAG215 Amiibo. Other NFC dumps are skipped. One folder shows at most 200 names and then says the list was shortened. Favorites and Scanned Amiibos use the same file check, show 40 names, and say so when more are there.
 
 Open a file. The buttons are Fav, Emulate, and New UID.
