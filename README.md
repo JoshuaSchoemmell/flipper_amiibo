@@ -27,7 +27,7 @@ The main menu is a row of pictures. Left and Right move. OK opens one. Back retu
 3. **Scan Amiibos** reads a real Amiibo.
 4. **Amiibo Blast** lists the same Amiibos as Favorites. Blast sends a new ID for 1 second, pauses 2 seconds, and repeats. It does not save that ID. Back ends the run.
 5. **Amiibo Playlist** runs a built-in list of dumps from the Amiibo Database folder. The MK8 preset unlocks all amiibo-gated Mii costumes in Mario Kart 8 Deluxe. Each dump stays on air until you press Next; Back ends the run; missing dumps stay on their slot as Missing dump; UIDs are unchanged.
-6. **Settings** shows the app version, Auto UID, whether the key file is ready, Sort lists, and delete options for Favorites and Scanned Amiibos.
+6. **Settings** shows the app version, Auto UID, whether the key file is ready, Sort lists, Refresh Database, and delete options for Favorites and Scanned Amiibos.
 7. **Help** explains the steps on the Flipper.
 8. **About** says Amiibo is a Nintendo trademark and that the characters are copyright Nintendo. It also says the app is open source and written by Soap-n-Cartridge. The app does not own Amiibo or Nintendo content.
 
@@ -55,7 +55,7 @@ This list is optional. It is for Amiibo files you put on the SD card yourself. Y
 
 Database opens on the real series folders and any loose dumps. If `apps_data/flipper_amiibo/db` is empty, it uses the Amiibo library under `/ext/nfc` and skips wrapper folders (for example a single `Amiibo db` directory). If both locations have dumps, that first screen lists both; matching names keep the apps_data copy. `/ext/nfc` is read-only: Fav copies into Favorites; the original is never changed or deleted. Empty and keys-only folders stay hidden.
 
-The first open of a large library still walks the SD card (hourglass if it takes more than a moment). After that, Database reuses a saved folder list under `apps_data/flipper_amiibo/db_cache.bin` until the library listing changes. That cache is only in the app folder. Amiibo files are not modified.
+The first open of a large library still walks the SD card (hourglass if it takes more than a moment). After that, Database reuses a saved folder list under `apps_data/flipper_amiibo/db_cache.bin` until the library listing changes. Settings **Refresh Database** deletes that cache file and rebuilds the list. That cache is only in the app folder. Amiibo files are not modified.
 
 A .bin file is listed only at 520, 540, or 572 bytes. An .nfc file is listed only when its header looks like an NTAG215 Amiibo. Other NFC dumps are skipped. One folder shows at most 200 names and then says the list was shortened. Favorites and Scanned Amiibos use the same file check, show 40 names, and say so when more are there.
 
@@ -74,6 +74,7 @@ A folder named ZE always tries to make a new ID. That needs the key file. A fold
 - **Auto UID**, when on, makes a new ID when you emulate a file from the database. Next ID makes another one on that screen. Both need the key file. A scan or a favorite keeps its own ID.
 - **Keys** says if the key file is ready. That line is only on this screen.
 - **Sort lists** is Unsorted or By Series. It applies to Favorites and to Scanned Amiibos. Unsorted is the flat list, and it is the default the first time you open the app. By Series makes a folder for each series that has Amiibos, with a count, using the series byte in the figure ID. A series with nothing in it is hidden. Anything this app cannot name goes in Other. The choice stays after you close the app.
+- **Refresh Database** deletes only `apps_data/flipper_amiibo/db_cache.bin` and rebuilds the Database folder list (same slow scan as when the listing fingerprint misses). An hourglass shows if it takes more than a moment, then a short confirmation. Amiibo files and `/ext/nfc` are not changed.
 - **Delete Scanned Amiibos** removes only the scans. The screen names what will be removed. Hold Up for 2 seconds. The downloaded library stays.
 - **Delete Favorites** removes only Favorites. The screen names what will be removed. Hold Up for 2 seconds. The downloaded library stays.
 
