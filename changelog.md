@@ -1,6 +1,8 @@
 v1.5:
 Amiibo Database keeps a folder-list cache as `db_cache.bin` under `apps_data/flipper_amiibo`. The first open of a large library still scans; later opens reuse that list until a listing fingerprint (names, dir/file, sizes) no longer matches. Official Flipper FAP APIs do not expose a FatFS dirty-flag or per-folder Modified bit, so invalidation uses that fingerprint instead. The cache is never written under `/ext/nfc`. User Amiibo files are not modified.
 
+Settings has Refresh Database, below Sort lists and above the delete actions. It deletes only that apps_data cache file, then rebuilds the folder list the same way as a fingerprint miss (hourglass if it takes more than a moment). `/ext/nfc` and user Amiibo files are not changed.
+
 v1.4:
 Amiibo Blast runs UID regen and NFC stop/start on a worker thread so the GUI tick does not block on NFC. Blast stays silent. The Settings Click volume option and its speaker helpers are removed. Back still ends the run without joining the NFC worker: if the listener is stuck under a live reader field, Back still returns to the tag view. One NFC session is reused for the whole run, with a short wait for the field to drop before each pause. A watchdog stops the run if a cycle hangs. Timing is still 1 second on air and 2 seconds pause. Favorites files are not written. About and Help include a plain note that the app is for Flipper official software and that custom software (Momentum, Xtreme, etc.) may need a matching app build. No startup banner. Splash overall duration is 750 ms shorter (last-frame hold 2.0 s → 1.25 s).
 

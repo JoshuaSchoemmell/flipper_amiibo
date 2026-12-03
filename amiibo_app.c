@@ -56,6 +56,7 @@ typedef enum {
     MenuAuto,
     MenuKeys,
     MenuSort,
+    MenuRefreshDb,
     MenuDeleteScanned,
     MenuDeleteFavorites,
     MenuEmpty,
@@ -415,6 +416,13 @@ static const char HELP[] =
     "for Favorites and\n"
     "Scanned Amiibos.\n"
     "\n"
+    "Refresh Database\n"
+    "rebuilds the folder\n"
+    "list. Use it if a new\n"
+    "Amiibo does not show.\n"
+    "Files stay as they\n"
+    "are.\n"
+    "\n"
     "Delete Scanned Amiibos\n"
     "removes scans only.\n"
     "Delete Favorites\n"
@@ -554,6 +562,7 @@ static bool blast_nfc_held(const App* app);
 static void blast_alert_busy(App* app);
 static void playlist_stop(App* app);
 static void show_database(App* app);
+static void db_fill_counts(App* app);
 static void show_playlist_list(App* app);
 static void widget_callback(GuiButtonType button, InputType type, void* context);
 static void submenu_callback(void* context, uint32_t index);
@@ -1636,6 +1645,8 @@ static void show_settings(App* app) {
         0,
         false,
         MenuSort);
+    /* Below Sort lists, above Delete Scanned / Delete Favorites. */
+    list_add(app, "Refresh Database", 0, false, MenuRefreshDb);
     list_add(app, "Delete Scanned Amiibos", 0, false, MenuDeleteScanned);
     list_add(app, "Delete Favorites", 0, false, MenuDeleteFavorites);
     if(app->settings_index == 0) app->settings_index = MenuVersion;
@@ -3614,6 +3625,24 @@ static void db_cache_write(App* app, uint32_t sig) {
     if(!ok) storage_common_remove(app->storage, AMIIBO_DB_CACHE_PATH);
 }
 
+/* Drop RAM blueprint and apps_data cache file only. Never /ext/nfc. */
+static void db_cache_drop(App* app) {
+    db_root_reset(app);
+    if(path_is_app_writable(AMIIBO_DB_CACHE_PATH)) {
+        storage_common_remove(app->storage, AMIIBO_DB_CACHE_PATH);
+    }
+}
+
+/* Same slow path as a fingerprint miss: flatten, dump_ok, per-folder
+ * counts, then rewrite RAM + db_cache.bin. Caller starts db_busy. */
+static void db_rebuild_root(App* app, uint32_t sig) {
+    app->db_depth = 0;
+    db_load(app);
+    db_fill_counts(app);
+    db_root_capture(app, sig);
+    db_cache_write(app, sig);
+}
+
 static bool db_cache_read(App* app, uint32_t sig) {
     File* file = storage_file_alloc(app->storage);
     if(!storage_file_open(file, AMIIBO_DB_CACHE_PATH, FSAM_READ, FSOM_OPEN_EXISTING)) {
@@ -3741,10 +3770,7 @@ static void show_database(App* app) {
             db_paint(app);
             return;
         }
-        db_load(app);
-        db_fill_counts(app);
-        db_root_capture(app, sig);
-        db_cache_write(app, sig);
+        db_rebuild_root(app, sig);
         db_paint(app);
         return;
     }
@@ -4051,6 +4077,16 @@ static bool custom_event(void* context, uint32_t event) {
         app->sort_series = !app->sort_series;
         app->in_series = false;
         save_settings(app);
+        show_settings(app);
+    } else if(event == MenuRefreshDb) {
+        db_cache_drop(app);
+        db_busy_begin(app);
+        db_rebuild_root(app, db_sig_compute(app));
+        db_busy_end(app);
+        app_alert(
+            app,
+            "Database refreshed",
+            "Folder list rebuilt.\nAmiibo files unchanged.");
         show_settings(app);
     } else if(event == MenuKeys) {
         if(app->keys_loaded) {
